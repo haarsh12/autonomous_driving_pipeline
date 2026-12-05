@@ -35,6 +35,21 @@ C_ACCENT   = (0, 210, 255)      # Cyan
 C_EGO      = (255, 110, 20)     # Orange Ego vehicle
 C_WHITE    = (255, 255, 255)
 
+# Sidebar-only palette: cool slate surfaces keep the operational colours
+# reserved for severity and make the dashboard distinct from the camera feed.
+SB_BG       = (25, 30, 39)
+SB_CARD     = (35, 42, 54)
+SB_CARD_ALT = (42, 50, 64)
+SB_LINE     = (67, 79, 98)
+SB_TEXT     = (224, 231, 240)
+SB_MUTED    = (145, 158, 177)
+SB_PRIMARY  = (210, 190, 65)
+SB_INDIGO   = (180, 100, 145)
+SB_SAFE     = (150, 215, 165)
+SB_CAUTION  = (210, 170, 95)
+SB_WARNING  = (165, 90, 220)
+SB_CRITICAL = (45, 55, 235)
+
 _START_TIME = time.time()
 
 
@@ -102,6 +117,15 @@ def _bracket(img, x1, y1, x2, y2, color, thick=2, arm=14):
 
 def _hr(canvas, x1, x2, y, color=C_BORDER):
     cv2.line(canvas, (x1, y), (x2, y), color, 1, cv2.LINE_AA)
+
+
+def _sidebar_risk_color(risk: str) -> tuple:
+    return {
+        "critical": SB_CRITICAL,
+        "warning": SB_WARNING,
+        "caution": SB_CAUTION,
+        "safe": SB_SAFE,
+    }.get(risk, SB_PRIMARY)
 
 
 def draw_overlay(frame, objects: List[FusedObject], tracker=None,
@@ -274,82 +298,87 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
         cv2.rectangle(video, (0, H-4), (int(W*prog), H), C_ACCENT, -1)
 
     # 2. SIDEBAR DASHBOARD CANVAS
-    canvas = np.full((H, W + SIDEBAR_WIDTH, 3), C_DARK_BG, dtype=np.uint8)
+    canvas = np.full((H, W + SIDEBAR_WIDTH, 3), SB_BG, dtype=np.uint8)
     canvas[:, :W] = video
-    cv2.line(canvas, (W, 0), (W, H), C_BORDER, 1, cv2.LINE_AA)
+    cv2.line(canvas, (W, 0), (W, H), SB_LINE, 1, cv2.LINE_AA)
 
     SX  = W + 12
     SR  = W + SIDEBAR_WIDTH - 12
     MID = W + SIDEBAR_WIDTH // 2
     cy  = 14
 
-    # HEADER
-    cv2.rectangle(canvas, (W, 0), (W+SIDEBAR_WIDTH, 46), C_PANEL2, -1)
-    _pt(canvas, "AUTONOMY HUD v4", (SX, cy+14), FONT, 0.55, C_ACCENT, 2)
+    # HEADER — compact monitoring card rather than a large title strip.
+    cv2.rectangle(canvas, (W, 0), (W+SIDEBAR_WIDTH, 46), SB_CARD, -1)
+    cv2.rectangle(canvas, (SX, 8), (SX+4, 28), SB_PRIMARY, -1)
+    _pt(canvas, "PERCEPTION MONITOR", (SX+11, cy+14), FONT, 0.48, SB_TEXT, 1)
 
     rec_alpha = 0.5 + 0.5 * abs(np.sin(t * 2.5))
-    rec_col = tuple(int(c * rec_alpha) for c in C_CRITICAL)
+    rec_col = tuple(int(c * rec_alpha) for c in SB_CRITICAL)
     cv2.circle(canvas, (SR-8, cy+8), 5, rec_col, -1, cv2.LINE_AA)
-    _pt(canvas, "REC", (SR-32, cy+13), FONT, 0.32, C_TEXT_DIM, 1)
+    _pt(canvas, "REC", (SR-32, cy+13), FONT, 0.32, SB_MUTED, 1)
 
     now_str = datetime.datetime.now().strftime("%H:%M:%S")
     elapsed_str = f"+{int(elapsed//60):02d}:{int(elapsed%60):02d}"
-    _pt(canvas, now_str, (SX, cy+30), FONT, 0.36, C_TEXT_DIM, 1)
-    _pt(canvas, elapsed_str, (SX+75, cy+30), FONT, 0.36, C_TEXT_DIM, 1)
+    _pt(canvas, now_str, (SX, cy+30), FONT, 0.36, SB_MUTED, 1)
+    _pt(canvas, elapsed_str, (SX+75, cy+30), FONT, 0.36, SB_MUTED, 1)
     cy = 50
-    _hr(canvas, SX, SR, cy)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 8
 
-    # DYNAMIC ALERT BANNER
-    banner_h = 32
+    # DYNAMIC ALERT CARD
+    banner_h = 48
     if max_risk == "critical":
         flash_on = int(t*6)%2 == 0
-        b_col = (0, 0, 200) if flash_on else (0, 0, 90)
-        b_text = "! EMERGENCY BRAKE !"
-        b_tc = C_WHITE
+        b_col = SB_CRITICAL if flash_on else (55, 45, 115)
+        b_text = "EMERGENCY BRAKE"
+        b_tc = SB_TEXT
     elif max_risk == "warning":
-        b_col = (0, 100, 185)
-        b_text = "▲ COLLISION RISK ▲"
-        b_tc = C_WHITE
+        b_col = SB_WARNING
+        b_text = "COLLISION RISK"
+        b_tc = SB_TEXT
     elif max_risk == "caution":
-        b_col = (0, 130, 180)
-        b_text = "CAUTION PRE-ALERT"
-        b_tc = C_WHITE
+        b_col = SB_INDIGO
+        b_text = "CAUTION / PRE-ALERT"
+        b_tc = SB_TEXT
     else:
-        b_col = (0, 88, 28)
-        b_text = "✔ SYSTEM ALL CLEAR"
-        b_tc = (190, 255, 190)
+        b_col = SB_SAFE
+        b_text = "SYSTEM ALL CLEAR"
+        b_tc = (30, 55, 40)
 
-    cv2.rectangle(canvas, (SX, cy), (SR, cy+banner_h), b_col, -1)
-    cv2.rectangle(canvas, (SX, cy), (SR, cy+banner_h), C_BORDER, 1)
-    (btw, bth), _ = cv2.getTextSize(b_text, FONT, 0.50, 2)
-    _pt(canvas, b_text, (MID-btw//2, cy+(banner_h+bth)//2), FONT, 0.50, b_tc, 2)
+    cv2.rectangle(canvas, (SX, cy), (SR, cy+banner_h), SB_CARD_ALT, -1)
+    cv2.rectangle(canvas, (SX, cy), (SX+5, cy+banner_h), b_col, -1)
+    cv2.circle(canvas, (SX+20, cy+17), 4, b_col, -1, cv2.LINE_AA)
+    _pt(canvas, b_text, (SX+32, cy+20), FONT, 0.43, b_tc if max_risk == "safe" else SB_TEXT, 1)
+    context = f"closest {closest_m:.1f}m  •  TTC {min_ttc_s:.1f}s" if min_ttc_s < 90 else "no immediate threats detected"
+    _pt(canvas, context, (SX+32, cy+37), FONT, 0.31, SB_MUTED if max_risk != "safe" else (100, 135, 110), 1)
     cy += banner_h + 6
 
-    # PROXIMITY & TTC GAUGE
-    gauge_h = 14
+    # PROXIMITY & TTC METER — discrete segments are easier to scan than a bar.
+    gauge_h = 12
     gauge_max = 30.0
     gauge_ratio = max(0.0, 1.0 - min(closest_m, gauge_max) / gauge_max)
-    fill_px = int((SR - SX) * gauge_ratio)
 
-    cv2.rectangle(canvas, (SX, cy), (SR, cy+gauge_h), C_PANEL2, -1)
-    cv2.rectangle(canvas, (SX, cy), (SR, cy+gauge_h), C_BORDER2, 1)
-
-    if fill_px > 0:
-        g_col = C_CRITICAL if gauge_ratio > 0.7 else C_WARNING if gauge_ratio > 0.4 else C_SAFE
-        cv2.rectangle(canvas, (SX, cy), (SX+fill_px, cy+gauge_h), g_col, -1)
+    segment_count = 12
+    gap = 3
+    segment_w = max(1, ((SR - SX) - gap * (segment_count - 1)) // segment_count)
+    g_col = _sidebar_risk_color(max_risk)
+    active_segments = int(round(segment_count * gauge_ratio))
+    for seg in range(segment_count):
+        x0 = SX + seg * (segment_w + gap)
+        x1 = min(SR, x0 + segment_w)
+        cv2.rectangle(canvas, (x0, cy), (x1, cy+gauge_h), g_col if seg < active_segments else SB_CARD_ALT, -1)
 
     ttc_disp = f" | Min TTC: {min_ttc_s:.1f}s" if min_ttc_s < 90.0 else ""
     dist_lbl = f"EST. DIST: {closest_m:.1f}m{ttc_disp}" if closest_m < 999 else "EST. DIST: --"
-    _pt(canvas, dist_lbl, (SX+4, cy+gauge_h-3), FONT, 0.30, C_TEXT_HI, 1)
+    _pt(canvas, dist_lbl, (SX+4, cy+gauge_h-3), FONT, 0.30, SB_TEXT, 1)
     cy += gauge_h + 8
-    _hr(canvas, SX, SR, cy)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 6
 
     # TELEMETRY PANEL
-    _pt(canvas, "TELEMETRY", (SX, cy+10), FONT, 0.38, C_TEXT_MID, 1)
+    _pt(canvas, "TELEMETRY / LIVE", (SX, cy+10), FONT, 0.38, SB_MUTED, 1)
     cy += 13
-    _hr(canvas, SX, SR, cy, C_BORDER2)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 5
 
     active_tracks = len(set(o.track_id for o in objects if o.track_id is not None))
@@ -373,20 +402,20 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
         cy += 14
 
     cy += 4
-    _hr(canvas, SX, SR, cy)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 6
 
     # TOP-5 THREAT TABLE
-    _pt(canvas, "TOP-5 THREAT TABLE  (by TTC)", (SX, cy+10), FONT, 0.36, C_TEXT_MID, 1)
+    _pt(canvas, "ACTIVE THREATS  /  TTC ORDER", (SX, cy+10), FONT, 0.36, SB_MUTED, 1)
     cy += 13
-    _hr(canvas, SX, SR, cy, C_BORDER2)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 3
 
     COL = [SX+2, SX+88, SX+140, SX+192, SX+248, SR-32]
     for hdr, cx_h in zip(["CLASS", "DIST", "SPD", "TTC", "LANE", "RISK"], COL):
-        _pt(canvas, hdr, (cx_h, cy+9), FONT, 0.29, C_ACCENT, 1)
+        _pt(canvas, hdr, (cx_h, cy+9), FONT, 0.29, SB_PRIMARY, 1)
     cy += 12
-    _hr(canvas, SX, SR, cy, C_BORDER2)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 3
 
     def _sort_key_ttc(o):
@@ -410,31 +439,32 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
         ttc_s  = f"{obj.ttc_s:.1f}s" if obj.ttc_s != float('inf') else "--"
         lane_s = getattr(obj, "lane_position", "EGO")[:4]
 
-        row_bg = (28, 0, 0) if risk == "critical" else (20, 18, 0) if risk == "warning" else (15, 15, 0) if risk == "caution" else (0, 20, 0)
+        row_bg = SB_CARD_ALT if (top5.index(obj) % 2 == 0) else SB_CARD
         cv2.rectangle(canvas, (SX, cy), (SR, cy+ROW_H), row_bg, -1)
+        cv2.rectangle(canvas, (SX, cy), (SX+4, cy+ROW_H), _sidebar_risk_color(risk), -1)
 
         _pt(canvas, cls_s,   (COL[0], cy+11), FONT, 0.31, color, 1)
-        _pt(canvas, dist_s,  (COL[1], cy+11), FONT, 0.31, C_TEXT_HI, 1)
-        _pt(canvas, speed_s, (COL[2], cy+11), FONT, 0.31, C_TEXT_MID, 1)
-        ttc_color = C_CRITICAL if obj.ttc_s < 3.0 else C_WARNING if obj.ttc_s < 6.0 else C_TEXT_MID
+        _pt(canvas, dist_s,  (COL[1], cy+11), FONT, 0.31, SB_TEXT, 1)
+        _pt(canvas, speed_s, (COL[2], cy+11), FONT, 0.31, SB_MUTED, 1)
+        ttc_color = SB_CRITICAL if obj.ttc_s < 3.0 else SB_WARNING if obj.ttc_s < 6.0 else SB_MUTED
         _pt(canvas, ttc_s,   (COL[3], cy+11), FONT, 0.31, ttc_color, 1)
-        _pt(canvas, lane_s,  (COL[4], cy+11), FONT, 0.31, C_ACCENT if lane_s == "EGO" else C_TEXT_DIM, 1)
-        _pt(canvas, risk[:4].upper(), (COL[5], cy+11), FONT, 0.31, color, 1)
+        _pt(canvas, lane_s,  (COL[4], cy+11), FONT, 0.31, SB_PRIMARY if lane_s == "EGO" else SB_MUTED, 1)
+        _pt(canvas, risk[:4].upper(), (COL[5], cy+11), FONT, 0.31, _sidebar_risk_color(risk), 1)
 
         cy += ROW_H
 
     remaining = len(sorted_objs) - 5
     if remaining > 0:
-        _pt(canvas, f"  +{remaining} more targets tracked...", (SX, cy+10), FONT, 0.30, C_TEXT_DIM, 1)
+        _pt(canvas, f"• +{remaining} more targets tracked", (SX+4, cy+10), FONT, 0.30, SB_MUTED, 1)
         cy += 14
 
     # RECENT EVENT LOG
     cy = max(cy + 4, H - 210)
-    _hr(canvas, SX, SR, cy)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 6
-    _pt(canvas, "RECENT EVENT LOG", (SX, cy+9), FONT, 0.35, C_TEXT_DIM, 1)
+    _pt(canvas, "RECENT EVENT LOG", (SX, cy+9), FONT, 0.35, SB_MUTED, 1)
     cy += 12
-    _hr(canvas, SX, SR, cy, C_BORDER2)
+    _hr(canvas, SX, SR, cy, SB_LINE)
     cy += 3
 
     if event_log:
@@ -459,10 +489,10 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
     rx1 = SR
     rcx = MID
 
-    cv2.rectangle(canvas, (rx0, ry0), (rx1, ry1), C_PANEL, -1)
-    cv2.rectangle(canvas, (rx0, ry0), (rx1, ry1), C_BORDER, 1)
-    _pt(canvas, "BEV THREAT MAP", (rx0+8, ry0+12), FONT, 0.35, C_ACCENT, 1)
-    _hr(canvas, rx0, rx1, ry0+R_TITLE, C_BORDER)
+    cv2.rectangle(canvas, (rx0, ry0), (rx1, ry1), SB_CARD, -1)
+    cv2.rectangle(canvas, (rx0, ry0), (rx1, ry1), SB_LINE, 1)
+    _pt(canvas, "LIVE SPACE  /  50 M", (rx0+8, ry0+12), FONT, 0.35, SB_PRIMARY, 1)
+    _hr(canvas, rx0, rx1, ry0+R_TITLE, SB_LINE)
 
     py0 = ry0 + R_TITLE + 2
     py1 = ry1 - 4
@@ -472,8 +502,8 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
     for d in [10, 20, 30, 40, 50]:
         ry_line = int(py1 - (d / MAX_D) * ph)
         if ry_line > py0:
-            cv2.line(canvas, (rx0, ry_line), (rx1, ry_line), C_BORDER2, 1, cv2.LINE_AA)
-            _pt(canvas, f"{d}m", (rx0+3, ry_line-2), FONT, 0.24, (60, 60, 70), 1)
+            cv2.line(canvas, (rx0, ry_line), (rx1, ry_line), SB_LINE, 1, cv2.LINE_AA)
+            _pt(canvas, f"{d}m", (rx0+3, ry_line-2), FONT, 0.24, SB_MUTED, 1)
 
     lane_w   = 20
     ego_l    = rcx - lane_w
@@ -483,24 +513,25 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
 
     for seg_y in range(py0, py1, 10):
         if seg_y + 6 < py1:
-            cv2.line(canvas, (ego_l, seg_y), (ego_l, seg_y+6), (80, 80, 105), 1, cv2.LINE_AA)
-            cv2.line(canvas, (ego_r, seg_y), (ego_r, seg_y+6), (80, 80, 105), 1, cv2.LINE_AA)
+            cv2.line(canvas, (ego_l, seg_y), (ego_l, seg_y+6), SB_PRIMARY, 1, cv2.LINE_AA)
+            cv2.line(canvas, (ego_r, seg_y), (ego_r, seg_y+6), SB_PRIMARY, 1, cv2.LINE_AA)
 
     for seg_y in range(py0, py1, 12):
         if seg_y + 5 < py1:
             for lx_l in [adj_l, adj_r]:
                 if rx0 < lx_l < rx1:
-                    cv2.line(canvas, (lx_l, seg_y), (lx_l, seg_y+5), (45, 45, 55), 1, cv2.LINE_AA)
+                    cv2.line(canvas, (lx_l, seg_y), (lx_l, seg_y+5), SB_LINE, 1, cv2.LINE_AA)
 
     ego_y = py1 - 12
-    ego_pts = np.array([[rcx-6, ego_y], [rcx+6, ego_y], [rcx, ego_y-13]], np.int32)
-    cv2.fillPoly(canvas, [ego_pts], C_EGO)
-    cv2.polylines(canvas, [ego_pts], True, (255, 190, 130), 1, cv2.LINE_AA)
+    # Compact top-down ego vehicle glyph.
+    cv2.rectangle(canvas, (rcx-6, ego_y-10), (rcx+6, ego_y+2), SB_PRIMARY, 1, cv2.LINE_AA)
+    cv2.line(canvas, (rcx, ego_y-15), (rcx, ego_y-10), SB_TEXT, 1, cv2.LINE_AA)
+    cv2.line(canvas, (rcx-3, ego_y-7), (rcx+3, ego_y-7), SB_TEXT, 1, cv2.LINE_AA)
 
     for d_m, arc_col, lbl_col in [
-        (10, (0, 100, 100), (80, 160, 160)),
-        (20, (0,  70,  70), (60, 120, 120)),
-        (30, (0,  50,  50), (50,  90,  90)),
+        (10, (180, 160, 70), SB_PRIMARY),
+        (20, (110, 105, 80), SB_MUTED),
+        (30, (70, 78, 95), SB_LINE),
     ]:
         arc_r = int((d_m / MAX_D) * ph)
         cv2.ellipse(canvas, (rcx, ego_y), (arc_r, arc_r), 0, 180, 360, arc_col, 1, cv2.LINE_AA)
@@ -509,17 +540,10 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
         if py0 < label_y < py1:
             _pt(canvas, f"{d_m}m", (label_x, label_y), FONT, 0.26, lbl_col, 1)
 
-    sweep_angle = (t * 60) % 360
-    sweep_rad = np.deg2rad(-sweep_angle + 90)
-    sweep_len = (rx1 - rx0) // 2 - 8
-    for seg in range(4):
-        frac = seg / 4.0
-        seg_angle = sweep_rad + np.deg2rad(frac * 25)
-        ex = int(rcx + sweep_len * np.cos(seg_angle))
-        ey = int(ego_y - abs(np.sin(seg_angle)) * ph)
-        ey = int(np.clip(ey, py0, ego_y))
-        alpha_c = int(50 * (1.0 - frac))
-        cv2.line(canvas, (rcx, ego_y), (ex, ey), (0, alpha_c, 0), 1, cv2.LINE_AA)
+    # A faint heading vector gives motion context without the old generic
+    # green radar sweep dominating the compact map.
+    heading_y = max(py0, ego_y - int(ph * 0.30))
+    cv2.line(canvas, (rcx, ego_y-15), (rcx, heading_y), (95, 105, 125), 1, cv2.LINE_AA)
 
     for obj in objects:
         d = obj.distance_m
@@ -532,19 +556,18 @@ def draw_overlay(frame, objects: List[FusedObject], tracker=None,
         obj_x = int(np.clip(obj_x, rx0+6, rx1-6))
 
         risk = getattr(obj, "risk_level", "safe")
-        rc = get_ttc_color(obj.ttc_s) if obj.ttc_s != float('inf') else get_risk_color(risk)
-
         if risk == "critical":
-            pulse = 6 + int(4 * abs(np.sin(t*5)))
-            cv2.circle(canvas, (obj_x, obj_y), pulse, rc, 1, cv2.LINE_AA)
+            pulse = 6 + int(3 * abs(np.sin(t*5)))
+            cv2.circle(canvas, (obj_x, obj_y), pulse, _sidebar_risk_color(risk), 1, cv2.LINE_AA)
 
-        cv2.circle(canvas, (obj_x, obj_y), 4, rc, -1, cv2.LINE_AA)
-        cv2.circle(canvas, (obj_x, obj_y), 4, C_TEXT_HI, 1, cv2.LINE_AA)
+        blip_color = _sidebar_risk_color(risk)
+        cv2.circle(canvas, (obj_x, obj_y), 4, blip_color, -1, cv2.LINE_AA)
+        cv2.circle(canvas, (obj_x, obj_y), 4, SB_TEXT, 1, cv2.LINE_AA)
 
         if obj.track_id is not None:
             blip_lbl = f"{obj.track_id}"
             if obj.ttc_s < 10.0:
                 blip_lbl += f" ({obj.ttc_s:.1f}s)"
-            _pt(canvas, blip_lbl, (obj_x+6, obj_y+3), FONT, 0.28, C_TEXT_MID, 1)
+            _pt(canvas, blip_lbl, (obj_x+6, obj_y+3), FONT, 0.28, SB_TEXT, 1)
 
     return canvas
